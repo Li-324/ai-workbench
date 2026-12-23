@@ -99,7 +99,17 @@ curl -s http://127.0.0.1/ready     # {"status":"ready",...}
 
 ### 本地开发（无需 Docker）
 
-**Windows 一键启动**：双击项目根目录的 `start-local.bat`（逻辑在 `scripts/start-local.ps1`）。它会自动完成：幂等 `seed` → 启动后端 `127.0.0.1:8000` → 启动 worker → 启动前端 `127.0.0.1:5173` → 打开浏览器；已运行的组件会自动跳过。会弹出三个服务窗口（`IW-backend / IW-worker / IW-frontend`），关闭对应窗口即停止服务。
+**Windows 首次使用（配置向导）**：双击项目根目录的 **`setup-and-start.bat`**，在弹出的窗口里填写一次：
+
+| 字段 | 是否必填 | 说明 |
+| --- | --- | --- |
+| 大模型 API Key | 选填 | DeepSeek 等，`sk-` 开头；留空也能启动（聊天暂不可用、日报自动回退模板） |
+| 飞书群机器人 Webhook | 选填 | 填了会自动启用飞书通知渠道 |
+| 飞书签名密钥 | 选填 | 仅当机器人开启了「签名校验」时填写 |
+
+点「保存并启动」后：配置写入本机 `.env`（**不会进入 Git 或压缩包**；若 `.env` 不存在会自动从 `.env.example` 生成，并自动补全随机 `SECRET_KEY` / `POSTGRES_PASSWORD`）→ 重启后端使新配置生效 → 启动全部服务并打开浏览器。只想保存不启动可点「仅保存」。之后要更换 Key / Webhook，再双击一次本程序即可（窗口会回显已保存的值）。
+
+**Windows 日常启动**：双击 **`start-local.bat`**（逻辑在 `scripts/start-local.ps1`）。自动完成：幂等 `seed` → 启动后端 `127.0.0.1:8000` → 启动 worker → 启动前端 `127.0.0.1:5173` → 打开浏览器；已运行的组件自动跳过；缺 `.venv` / `node_modules` 时首次会自动创建并安装依赖。会弹出三个服务窗口（`IW-backend / IW-worker / IW-frontend`），关闭对应窗口即停止服务。
 
 > 本地开发时页面入口是 **http://127.0.0.1:5173**（Vite 已代理 `/api` 到 8000）；`http://127.0.0.1:8000` 只是 API（接口文档在 `/api/docs`），不是页面。请用 `127.0.0.1` 而不是 `localhost`。
 
@@ -180,6 +190,9 @@ ai-workbench/
 │   ├── backup/              backup.sh / restore.sh / entrypoint.sh / Dockerfile
 │   └── uptime-kuma/         Uptime Kuma 配置说明
 ├── scripts/                 backup.sh / restore.sh（宿主机快捷入口）
+│                            start-local.ps1（Windows 启动）、setup-wizard.ps1（配置向导）
+├── start-local.bat          Windows 日常一键启动
+├── setup-and-start.bat      Windows 首次配置向导（填 API Key / 飞书 Webhook → 保存 .env → 启动）
 ├── docs/
 │   ├── ARCHITECTURE.md      架构与设计
 │   ├── DEPLOYMENT.md        部署、Nginx、HTTPS、Uptime Kuma、备份恢复、运维手册
