@@ -99,6 +99,12 @@ curl -s http://127.0.0.1/ready     # {"status":"ready",...}
 
 ### 本地开发（无需 Docker）
 
+**Windows 一键启动**：双击项目根目录的 `start-local.bat`（逻辑在 `scripts/start-local.ps1`）。它会自动完成：幂等 `seed` → 启动后端 `127.0.0.1:8000` → 启动 worker → 启动前端 `127.0.0.1:5173` → 打开浏览器；已运行的组件会自动跳过。会弹出三个服务窗口（`IW-backend / IW-worker / IW-frontend`），关闭对应窗口即停止服务。
+
+> 本地开发时页面入口是 **http://127.0.0.1:5173**（Vite 已代理 `/api` 到 8000）；`http://127.0.0.1:8000` 只是 API（接口文档在 `/api/docs`），不是页面。请用 `127.0.0.1` 而不是 `localhost`。
+
+**手动启动（macOS / Linux / 自定义）**：
+
 ```bash
 python -m venv .venv
 .venv/Scripts/pip install -r backend/requirements-dev.txt      # Linux/macOS: .venv/bin/pip
