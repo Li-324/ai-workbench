@@ -1,0 +1,9 @@
+.venv
+__pycache__
+*.pyc
+*.pyo
+.pytest_cache
+tests
+data
+scripts/benchmark_report.py
+scripts/e2e_smoke.py

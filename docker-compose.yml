@@ -1,0 +1,182 @@
+# =============================================================================
+# Insight Workbench — 一键启动编排
+#
+#   cp .env.example .env && 编辑 .env（至少填 SECRET_KEY / POSTGRES_PASSWORD / LLM_API_KEY）
+#   docker compose up -d --build
+#   打开 http://localhost （默认演示账号见 README）
+#
+# 服务拓扑：
+#   web(Nginx + Vue 静态资源) → api(FastAPI ×2 worker) → db(PostgreSQL 16 + pgvector)
+#   init(一次性 seed) → api / worker
+#   worker(APScheduler 独立调度进程)  web → api；uptime-kuma 探测 /health；backup 每日备份
+# =============================================================================
+name: insight-workbench
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-app-base: &app-base
+  build: ./backend
+  image: insight-workbench-backend:latest
+  restart: unless-stopped
+  logging: *default-logging
+  env_file:
+    - .env
+  environment:
+    APP_ENV: production
+    SECRET_KEY: ${SECRET_KEY:?SECRET_KEY must be set in .env (openssl rand -hex 32)}
+    DATABASE_URL: "postgresql+psycopg://${POSTGRES_USER:-workbench}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}@db:5432/${POSTGRES_DB:-workbench}"
+    DATA_DIR: /data
+    TIMEZONE: ${TIMEZONE:-Asia/Shanghai}
+    # Compose 内由独立 worker 容器负责调度；API 侧无跨域需求（同源经 Nginx）
+    REQUIRE_WORKER: "true"
+    CORS_ORIGINS: ""
+  volumes:
+    - appdata:/data
+  networks:
+    - backend
+
+services:
+  # ---------------------------------------------------------------- 数据库
+  db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-workbench}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-workbench}
+      TZ: ${TIMEZONE:-Asia/Shanghai}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-workbench} -d ${POSTGRES_DB:-workbench}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    networks:
+      - backend
+
+  # ---------------------------------------------------------------- 初始化（一次性）
+  # 建表 / 启用 pgvector / 创建演示账号 / 生成历史模拟数据 / 入库内置知识库文档
+  init:
+    <<: *app-base
+    restart: "no"
+    command: ["python", "-m", "app.seed"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # ---------------------------------------------------------------- API
+  api:
+    <<: *app-base
+    command:
+      - uvicorn
+      - app.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --workers
+      - "2"
+      - --proxy-headers
+      - --forwarded-allow-ips
+      - "*"
+    depends_on:
+      db:
+        condition: service_healthy
+      init:
+        condition: service_completed_successfully
+
+  # ---------------------------------------------------------------- 调度 worker
+  # 独立进程运行 APScheduler：每日报表定时任务 + 数据质量巡检 + 心跳
+  worker:
+    <<: *app-base
+    command: ["python", "-m", "app.worker"]
+    depends_on:
+      db:
+        condition: service_healthy
+      init:
+        condition: service_completed_successfully
+
+  # ---------------------------------------------------------------- Web 网关
+  # 多阶段构建：Node 构建 Vue → Nginx 托管静态资源 + 反向代理 /api /health /ready
+  web:
+    build:
+      context: .
+      dockerfile: deploy/nginx/Dockerfile
+    image: insight-workbench-web:latest
+    restart: unless-stopped
+    logging: *default-logging
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      # 启用 HTTPS：取消下行注释，并按 deploy/nginx/https-server.conf.example 配置证书
+      # - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - nginx_logs:/var/log/nginx
+      # 启用 HTTPS 后取消注释：
+      # - ./deploy/nginx/certs:/etc/nginx/certs:ro
+      # - ./deploy/nginx/certbot-www:/var/www/certbot:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - backend
+
+  # ---------------------------------------------------------------- 监控
+  # 管理后台仅绑定 127.0.0.1，通过 SSH 隧道访问：ssh -L 3001:127.0.0.1:3001 user@server
+  uptime-kuma:
+    image: louislam/uptime-kuma:1
+    restart: unless-stopped
+    logging: *default-logging
+    ports:
+      - "127.0.0.1:${KUMA_PORT:-3001}:3001"
+    volumes:
+      - kuma_data:/app/data
+    depends_on:
+      - web
+    networks:
+      - backend
+
+  # ---------------------------------------------------------------- 备份
+  # 每日 BACKUP_HOUR:BACKUP_MINUTE 自动备份数据库 + 业务文件，带保留策略
+  # 手动触发：./scripts/backup.sh    恢复：./scripts/restore.sh <备份名>
+  backup:
+    build: ./deploy/backup
+    image: insight-workbench-backup:latest
+    restart: unless-stopped
+    logging: *default-logging
+    env_file:
+      - .env
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      BACKUP_DIR: /data/backups
+      DATA_DIR: /data
+      BACKUP_HOUR: ${BACKUP_HOUR:-3}
+      BACKUP_MINUTE: ${BACKUP_MINUTE:-0}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-7}
+      BACKUP_KEEP_WEEKS: ${BACKUP_KEEP_WEEKS:-28}
+      BACKUP_KEEP_MONTHS: ${BACKUP_KEEP_MONTHS:-90}
+      TZ: ${TIMEZONE:-Asia/Shanghai}
+    volumes:
+      - appdata:/data
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - backend
+
+volumes:
+  pgdata:
+  appdata:
+  nginx_logs:
+  kuma_data:
+
+networks:
+  backend:
+    driver: bridge

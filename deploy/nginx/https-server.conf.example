@@ -1,0 +1,106 @@
+# =============================================================================
+# HTTPS 站点配置示例（复制为 conf.d/https.conf 并按需替换域名与证书路径）
+#
+# 前提：
+#   1. docker-compose.yml 的 web 服务开放 443 端口并挂载证书目录：
+#        ports:  - "80:80"  - "443:443"
+#        volumes: - ./deploy/nginx/certs:/etc/nginx/certs:ro
+#                  - ./deploy/nginx/certbot-www:/var/www/certbot:ro
+#   2. 证书放到 deploy/nginx/certs/（fullchain.pem / privkey.pem），
+#      或使用 certbot webroot 模式签发（见 docs/DEPLOYMENT.md）。
+#   3. 确认 default.conf 中 80 端口的 server 不再占用 default_server，
+#      或将本文件中的 80 server 改为 default_server 并删除/停用原 80 站点。
+# =============================================================================
+
+# HTTP → HTTPS 跳转，并保留 ACME 校验路径
+server {
+    listen 80;
+    listen [::]:80;
+    server_name workbench.example.com;
+
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+    }
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name workbench.example.com;
+
+    ssl_certificate     /etc/nginx/certs/fullchain.pem;
+    ssl_certificate_key /etc/nginx/certs/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ciphers HIGH:!aNULL:!MD5;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 1d;
+    ssl_session_tickets off;
+
+    root /usr/share/nginx/html;
+    index index.html;
+    charset utf-8;
+
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+
+    location = /nginx-health {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+    location = /health {
+        access_log off;
+        proxy_pass http://api_upstream;
+        include /etc/nginx/snippets/proxy_common.conf;
+    }
+    location = /ready {
+        access_log off;
+        proxy_pass http://api_upstream;
+        include /etc/nginx/snippets/proxy_common.conf;
+    }
+    location = /api/auth/login {
+        limit_req zone=login_zone burst=5 nodelay;
+        proxy_pass http://api_upstream;
+        include /etc/nginx/snippets/proxy_common.conf;
+    }
+    location ~ ^/api/chat/conversations/[0-9]+/messages/stream$ {
+        limit_req zone=api_zone burst=80 nodelay;
+        proxy_pass http://api_upstream;
+        include /etc/nginx/snippets/proxy_common.conf;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_request_buffering off;
+        gzip off;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+        chunked_transfer_encoding on;
+    }
+    location /api/ {
+        limit_req zone=api_zone burst=80 nodelay;
+        proxy_pass http://api_upstream;
+        include /etc/nginx/snippets/proxy_common.conf;
+        proxy_read_timeout 180s;
+        proxy_send_timeout 60s;
+    }
+    location /assets/ {
+        try_files $uri =404;
+        expires 30d;
+    }
+    location ~ /\.(?!well-known) {
+        deny all;
+    }
+    location = /index.html {
+        expires -1;
+    }
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}

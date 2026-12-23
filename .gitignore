@@ -1,0 +1,37 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# node
+node_modules/
+frontend/dist/
+frontend/.vite/
+npm-debug.log*
+
+# runtime data
+data/
+backend/data/
+*.db
+*.sqlite3
+backups/
+tmp/
+
+# nginx / tls
+deploy/nginx/certs/*
+!deploy/nginx/certs/.gitkeep
+
+# editors / os
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
