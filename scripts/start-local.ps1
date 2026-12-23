@@ -4,7 +4,7 @@
 )
 
 # Insight Workbench 本地一键启动（Windows PowerShell 5.1+）
-# 启动：后端 API(8000) → worker → 前端 Vite(5173)，并打开浏览器
+# 首次运行自动：创建 .venv 并安装后端依赖、安装前端依赖；然后启动 后端 API(8000) → worker → 前端 Vite(5173) 并打开浏览器
 # 可重复执行：已运行的组件会自动跳过
 
 $ErrorActionPreference = 'Stop'
@@ -37,18 +37,50 @@ Write-Host '=================================================='
 Write-Host '  Insight Workbench 本地一键启动（Windows）'
 Write-Host '=================================================='
 
+# ---------- 0) 环境自检 / 自动准备 ----------
 $python = Join-Path $Root '.venv\Scripts\python.exe'
 if (-not (Test-Path $python)) {
-    Write-Host '[错误] 未找到 .venv 虚拟环境，请先按 README「本地开发」安装依赖。' -ForegroundColor Red
-    Pause-IfNeeded
-    exit 1
+    Write-Host '[提示] 未找到 .venv，自动创建虚拟环境并安装后端依赖（首次约 1-3 分钟）...' -ForegroundColor Yellow
+    $created = $false
+    if (Get-Command py -ErrorAction SilentlyContinue) {
+        & py -3.12 -m venv .venv 2>$null
+        if ($LASTEXITCODE -ne 0) { & py -3 -m venv .venv 2>$null }
+        if (Test-Path $python) { $created = $true }
+    }
+    if (-not $created -and (Get-Command python -ErrorAction SilentlyContinue)) {
+        & python -m venv .venv
+        if (Test-Path $python) { $created = $true }
+    }
+    if (-not $created) {
+        Write-Host '[错误] 未找到可用的 Python（推荐 3.12）。请先安装：https://www.python.org/downloads/ （安装时勾选 Add python.exe to PATH）' -ForegroundColor Red
+        Pause-IfNeeded
+        exit 1
+    }
+    & $python -m pip install --disable-pip-version-check -q -r backend/requirements.txt
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host '[错误] 安装后端依赖失败，请检查网络后重试。' -ForegroundColor Red
+        Pause-IfNeeded
+        exit 1
+    }
 }
+
 $frontendDir = Join-Path $Root 'frontend'
 if (-not (Test-Path (Join-Path $frontendDir 'node_modules'))) {
+    if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
+        Write-Host '[错误] 未找到 Node.js / npm（需要 Node 20.19+ 或 22.12+）。请先安装：https://nodejs.org/' -ForegroundColor Red
+        Pause-IfNeeded
+        exit 1
+    }
     Write-Host '[提示] 首次运行，安装前端依赖（可能需要几分钟）...' -ForegroundColor Yellow
     Push-Location $frontendDir
     & npm install --no-audit --no-fund
     Pop-Location
+}
+
+# 首次运行若没有 .env，从模板复制一份（之后请填写 LLM_API_KEY 等）
+if (-not (Test-Path (Join-Path $Root '.env'))) {
+    Copy-Item (Join-Path $Root '.env.example') (Join-Path $Root '.env')
+    Write-Host '[提示] 已从 .env.example 生成 .env：未填 LLM_API_KEY 时聊天不可用、日报自动回退模板；填上后即可使用大模型。' -ForegroundColor Yellow
 }
 
 # 子进程（uvicorn / worker）继承这两个环境变量
@@ -115,6 +147,7 @@ Write-Host '  API 文档  http://127.0.0.1:8000/api/docs'
 Write-Host '  演示账号  admin / Admin@12345    （管理员：系统管理 / 故障演练 / 审计）'
 Write-Host '            analyst / Analyst@12345（分析师：报表 / 知识库 / 巡检）'
 Write-Host '            viewer / Viewer@12345  （普通成员：只读对话与检索）'
+Write-Host '  首次使用请把 .env.example 复制为 .env 并填写 SECRET_KEY / POSTGRES_PASSWORD / LLM_API_KEY'
 Write-Host '  已打开三个服务窗口：IW-backend / IW-worker / IW-frontend'
 Write-Host '  关闭对应窗口即可停止服务。'
 Write-Host '=================================================='
